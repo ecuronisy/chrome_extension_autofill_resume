@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Workday Autofill Fixer",
+  "version": "1.0",
+  "description": "Separa Empresa | Puesto en Workday automáticamente",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["https://*.myworkdayjobs.com/*"],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
