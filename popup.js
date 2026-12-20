@@ -7,18 +7,20 @@ document.getElementById("fixBtn").addEventListener("click", async () => {
     return;
   }
 
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: fixWorkdayFields
-  });
-
-  statusEl.textContent = result || "Proceso finalizado.";
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: fixWorkdayFields
+    });
+    statusEl.textContent = result || "Proceso finalizado.";
+  } catch (err) {
+    statusEl.textContent = `Error al ejecutar: ${err.message}`;
+  }
 });
 
 function fixWorkdayFields() {
   function setNativeValue(input, value) {
-    const prototype = Object.getPrototypeOf(input);
-    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
     if (setter) {
       setter.call(input, value);
     } else {
@@ -39,7 +41,6 @@ function fixWorkdayFields() {
     const left = parts[0];
     const right = parts.slice(1).join(" | ");
 
-    // Detecta si la izquierda es el cargo y la derecha la empresa
     const roleHints = /\b(engineer|developer|consultant|consultor|analyst|architect|manager|lead|senior|sr|specialist|director)\b/i;
     if (roleHints.test(left) && !roleHints.test(right)) {
       return { company: right, title: left };
@@ -47,33 +48,73 @@ function fixWorkdayFields() {
     return { company: left, title: right };
   }
 
-  // En Workday, los bloques de experiencia suelen tener inputs con data-automation-id
+  function findNearbyCompanyInput(titleInput) {
+    let container = titleInput.parentElement;
+    for (let i = 0; i < 8 && container; i++) {
+      const found = container.querySelector(
+        'input[data-automation-id*="company"], input[id*="company"]'
+      );
+      if (found) return found;
+      container = container.parentElement;
+    }
+    return null;
+  }
+
+  function findNearbyTitleInput(companyInput) {
+    let container = companyInput.parentElement;
+    for (let i = 0; i < 8 && container; i++) {
+      const found = container.querySelector(
+        'input[data-automation-id*="jobTitle"], input[id*="jobTitle"]'
+      );
+      if (found) return found;
+      container = container.parentElement;
+    }
+    return null;
+  }
+
   const titleInputs = Array.from(
     document.querySelectorAll('input[data-automation-id*="jobTitle"], input[id*="jobTitle"]')
   );
+  const companyInputs = Array.from(
+    document.querySelectorAll('input[data-automation-id*="company"], input[id*="company"]')
+  );
 
+  const processedPairs = new Set();
   let fixed = 0;
 
+  // 1. Caso habitual: texto concatenado en Job Title
   for (const titleInput of titleInputs) {
     const parsed = splitValue(titleInput.value);
     if (!parsed) continue;
 
-    // Busca el contenedor padre más cercano que tenga también el input de Company
-    let container = titleInput.parentElement;
-    let companyInput = null;
-    for (let i = 0; i < 8 && container; i++) {
-      companyInput = container.querySelector(
-        'input[data-automation-id*="company"], input[id*="company"]'
-      );
-      if (companyInput) break;
-      container = container.parentElement;
-    }
+    const companyInput = findNearbyCompanyInput(titleInput);
+    if (!companyInput) continue;
 
-    if (companyInput) {
-      // Solo rellena Company si está vacío para no pisar datos buenos
-      if (!companyInput.value.trim()) {
-        setNativeValue(companyInput, parsed.company);
-      }
+    const pairKey = `${companyInput.id || companyInput.name || companyInputs.indexOf(companyInput)}|${titleInput.id || titleInput.name || titleInputs.indexOf(titleInput)}`;
+    processedPairs.add(pairKey);
+
+    const companyEmpty = !companyInput.value.trim();
+    if (companyEmpty || companyInput.value.includes("|")) {
+      setNativeValue(companyInput, parsed.company);
+    }
+    setNativeValue(titleInput, parsed.title);
+    fixed++;
+  }
+
+  // 2. Caso inverso: texto concatenado en Company y Job Title vacío (o también con '|')
+  for (const companyInput of companyInputs) {
+    const parsed = splitValue(companyInput.value);
+    if (!parsed) continue;
+
+    const titleInput = findNearbyTitleInput(companyInput);
+    if (!titleInput) continue;
+
+    const pairKey = `${companyInput.id || companyInput.name || companyInputs.indexOf(companyInput)}|${titleInput.id || titleInput.name || titleInputs.indexOf(titleInput)}`;
+    if (processedPairs.has(pairKey)) continue;
+
+    const titleEmpty = !titleInput.value.trim();
+    if (titleEmpty || titleInput.value.includes("|")) {
+      setNativeValue(companyInput, parsed.company);
       setNativeValue(titleInput, parsed.title);
       fixed++;
     }
