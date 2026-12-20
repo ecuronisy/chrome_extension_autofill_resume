@@ -7,6 +7,8 @@ document.getElementById("fixBtn").addEventListener("click", async () => {
     return;
   }
 
+  statusEl.textContent = "Aplicando cambios...";
+
   try {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
@@ -18,11 +20,15 @@ document.getElementById("fixBtn").addEventListener("click", async () => {
   }
 });
 
-function fixWorkdayFields() {
+async function fixWorkdayFields() {
   const PROFILE = {
     firstName: "Eduardo",
     lastName: "Curonisy Arevalo"
   };
+
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
 
   function setNativeValue(input, value) {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
@@ -116,9 +122,39 @@ function fixWorkdayFields() {
     return null;
   }
 
+  async function selectWorkdayDropdown(btn, preferredRegexes) {
+    btn.scrollIntoView({ block: "center" });
+    btn.click();
+    await sleep(250);
+
+    const options = Array.from(
+      document.querySelectorAll('[role="listbox"] [role="option"], [data-automation-id="promptOption"]')
+    );
+
+    if (!options.length) {
+      document.body.click();
+      return false;
+    }
+
+    for (const rx of preferredRegexes) {
+      const match = options.find(opt => rx.test((opt.textContent || "").trim()));
+      if (match) {
+        match.click();
+        await sleep(150);
+        return true;
+      }
+    }
+
+    // Si no encontró ninguna opción deseada, cierra el menú
+    btn.click();
+    await sleep(100);
+    return false;
+  }
+
   let fixedExperiences = 0;
   let fixedIdentity = 0;
   let fixedPhones = 0;
+  let fixedLanguages = 0;
 
   // 1. Nombre y Apellido (solo si están vacíos o traen ruido como "Miami" / "Florida")
   const firstNameInputs = Array.from(
@@ -209,10 +245,63 @@ function fixWorkdayFields() {
     }
   }
 
+  // 5. Idiomas: marcar "I am fluent in this language." y seleccionar Fluent / Advanced
+  const labels = Array.from(document.querySelectorAll("label"));
+
+  // 5a. Checkbox "I am fluent in this language."
+  for (const label of labels) {
+    if (!/i am fluent in this language/i.test(label.textContent || "")) continue;
+    let checkbox = label.htmlFor ? document.getElementById(label.htmlFor) : null;
+    if (!checkbox) checkbox = label.querySelector('input[type="checkbox"]');
+    if (!checkbox && label.parentElement) {
+      checkbox = label.parentElement.querySelector('input[type="checkbox"]');
+    }
+    if (checkbox && !checkbox.checked) {
+      checkbox.click();
+      fixedLanguages++;
+      await sleep(100);
+    }
+  }
+
+  // 5b. Desplegables: Comprehension, Overall, Reading, Speaking, Writing
+  const proficiencyLabels = /^(comprehension|overall|reading|speaking|writing)\s*\*?$/i;
+  for (const label of labels) {
+    const text = (label.textContent || "").trim();
+    if (!proficiencyLabels.test(text)) continue;
+
+    let btn = null;
+    if (label.htmlFor) {
+      const target = document.getElementById(label.htmlFor);
+      if (target && (target.tagName === "BUTTON" || target.getAttribute("aria-haspopup") === "listbox")) {
+        btn = target;
+      }
+    }
+    if (!btn) {
+      let parent = label.parentElement;
+      for (let i = 0; i < 4 && parent; i++) {
+        const candidate = parent.querySelector('button[aria-haspopup="listbox"], button');
+        if (candidate) {
+          btn = candidate;
+          break;
+        }
+        parent = parent.parentElement;
+      }
+    }
+
+    if (!btn) continue;
+
+    const currentText = (btn.textContent || "").trim();
+    if (/select one|^$/i.test(currentText)) {
+      const ok = await selectWorkdayDropdown(btn, [/\bfluent\b/i, /\badvanced\b/i]);
+      if (ok) fixedLanguages++;
+    }
+  }
+
   const summary = [];
   if (fixedExperiences) summary.push(`${fixedExperiences} experiencia(s)`);
-  if (fixedIdentity) summary.push(`${fixedIdentity} campo(s) de nombre/apellido`);
+  if (fixedIdentity) summary.push(`${fixedIdentity} nombre/apellido`);
   if (fixedPhones) summary.push(`${fixedPhones} teléfono(s)`);
+  if (fixedLanguages) summary.push(`${fixedLanguages} ajuste(s) de idioma`);
 
   return summary.length
     ? `Listo: se corrigieron ${summary.join(", ")}.`
